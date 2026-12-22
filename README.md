@@ -34,6 +34,8 @@ curl -X POST <ApiUrl> -H 'content-type: application/json' \
 ```
 
 ## CI/CD (GitHub Actions)
+Step-by-step console guide with screenshots: [docs/SETUP.md](docs/SETUP.md).
+
 Pushes to `main` run lint, tests and `cdk synth`, then deploy, ingest the docs and smoke-test the API.
 The deploy job is skipped until `AWS_DEPLOY_ROLE_ARN` is set. One-time setup, in AWS CloudShell (`ap-south-1`):
 ```bash

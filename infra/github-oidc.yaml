@@ -1,4 +1,4 @@
-# One-time setup, run with admin credentials (e.g. AWS CloudShell). Creates the role that
+# One-time setup, run with admin credentials (e.g. in the CloudFormation console). Creates the role that
 # GitHub Actions assumes via OIDC. It can only use the CDK bootstrap roles and run KB ingestion.
 AWSTemplateFormatVersion: "2010-09-09"
 Description: GitHub Actions OIDC deploy role for the agentic RAG stack
