@@ -62,3 +62,9 @@ def test_throttle(monkeypatch):
     err = ClientError({"Error": {"Code": "ThrottlingException"}}, "InvokeAgentRuntime")
     use(monkeypatch, FakeClient(error=err))
     assert handler.lambda_handler(event({"message": "x"}), None)["statusCode"] == 429
+
+
+def test_agent_not_deployed(monkeypatch):
+    monkeypatch.delenv("AGENT_RUNTIME_ARN")
+    r = handler.lambda_handler(event({"message": "x"}), None)
+    assert r["statusCode"] == 503

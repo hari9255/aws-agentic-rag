@@ -87,7 +87,10 @@ class RagStack(Stack):
 
         # ---------- AgentCore Memory ----------
         # -c enable_memory=false deploys without it (e.g. while AWS still refuses CreateMemory).
-        enable_memory = str(self.node.try_get_context("enable_memory")).lower() != "false"
+        # -c enable_agentcore=false deploys everything except AgentCore (runtime and memory).
+        enable_agentcore = str(self.node.try_get_context("enable_agentcore")).lower() != "false"
+        enable_memory = (enable_agentcore
+                         and str(self.node.try_get_context("enable_memory")).lower() != "false")
         memory = None
         if enable_memory:
             mem_role = iam.Role(self, "MemoryRole",
@@ -110,55 +113,57 @@ class RagStack(Stack):
             )
 
         # ---------- Agent runtime (container image) ----------
-        image = ecr_assets.DockerImageAsset(
-            self, "AgentImage", directory=os.path.join(ROOT, "agent"),
-            platform=ecr_assets.Platform.LINUX_ARM64,
-        )
-        agent_role = iam.Role(self, "AgentRole",
-                              assumed_by=iam.ServicePrincipal(
-                                  "bedrock-agentcore.amazonaws.com",
-                                  conditions={"StringEquals": {"aws:SourceAccount": self.account}}))
-        image.repository.grant_pull(agent_role)
-        agent_role.add_to_policy(iam.PolicyStatement(
-            actions=["ecr:GetAuthorizationToken"], resources=["*"]))
-        agent_role.add_to_policy(iam.PolicyStatement(
-            actions=["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
-            resources=["arn:aws:bedrock:*::foundation-model/*",
-                       f"arn:aws:bedrock:{self.region}:{self.account}:inference-profile/*"]))
-        agent_role.add_to_policy(iam.PolicyStatement(
-            actions=["bedrock:Retrieve"], resources=[kb.attr_knowledge_base_arn]))
-        if memory:
+        runtime = None
+        if enable_agentcore:
+            image = ecr_assets.DockerImageAsset(
+                self, "AgentImage", directory=os.path.join(ROOT, "agent"),
+                platform=ecr_assets.Platform.LINUX_ARM64,
+            )
+            agent_role = iam.Role(self, "AgentRole",
+                                  assumed_by=iam.ServicePrincipal(
+                                      "bedrock-agentcore.amazonaws.com",
+                                      conditions={"StringEquals": {"aws:SourceAccount": self.account}}))
+            image.repository.grant_pull(agent_role)
             agent_role.add_to_policy(iam.PolicyStatement(
-                actions=["bedrock-agentcore:CreateEvent", "bedrock-agentcore:ListEvents",
-                         "bedrock-agentcore:GetEvent", "bedrock-agentcore:ListSessions",
-                         "bedrock-agentcore:RetrieveMemoryRecords",
-                         "bedrock-agentcore:ListMemoryRecords", "bedrock-agentcore:GetMemory"],
-                resources=[memory.attr_memory_arn]))
-        agent_role.add_to_policy(iam.PolicyStatement(
-            actions=["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents",
-                     "logs:DescribeLogStreams"],
-            resources=[f"arn:aws:logs:{self.region}:{self.account}:log-group:/aws/bedrock-agentcore/runtimes/*"]))
-        agent_role.add_to_policy(iam.PolicyStatement(
-            actions=["xray:PutTraceSegments", "xray:PutTelemetryRecords"], resources=["*"]))
+                actions=["ecr:GetAuthorizationToken"], resources=["*"]))
+            agent_role.add_to_policy(iam.PolicyStatement(
+                actions=["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+                resources=["arn:aws:bedrock:*::foundation-model/*",
+                           f"arn:aws:bedrock:{self.region}:{self.account}:inference-profile/*"]))
+            agent_role.add_to_policy(iam.PolicyStatement(
+                actions=["bedrock:Retrieve"], resources=[kb.attr_knowledge_base_arn]))
+            if memory:
+                agent_role.add_to_policy(iam.PolicyStatement(
+                    actions=["bedrock-agentcore:CreateEvent", "bedrock-agentcore:ListEvents",
+                             "bedrock-agentcore:GetEvent", "bedrock-agentcore:ListSessions",
+                             "bedrock-agentcore:RetrieveMemoryRecords",
+                             "bedrock-agentcore:ListMemoryRecords", "bedrock-agentcore:GetMemory"],
+                    resources=[memory.attr_memory_arn]))
+            agent_role.add_to_policy(iam.PolicyStatement(
+                actions=["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents",
+                         "logs:DescribeLogStreams"],
+                resources=[f"arn:aws:logs:{self.region}:{self.account}:log-group:/aws/bedrock-agentcore/runtimes/*"]))
+            agent_role.add_to_policy(iam.PolicyStatement(
+                actions=["xray:PutTraceSegments", "xray:PutTelemetryRecords"], resources=["*"]))
 
-        env = {
-            "KNOWLEDGE_BASE_ID": kb.attr_knowledge_base_id,
-            "MODEL_ID": model_id,
-        }
-        if memory:
-            env["MEMORY_ID"] = memory.attr_memory_id
-        if tavily_key:
-            env["TAVILY_API_KEY"] = tavily_key  # visible in CFN; prefer a secret store in prod
+            env = {
+                "KNOWLEDGE_BASE_ID": kb.attr_knowledge_base_id,
+                "MODEL_ID": model_id,
+            }
+            if memory:
+                env["MEMORY_ID"] = memory.attr_memory_id
+            if tavily_key:
+                env["TAVILY_API_KEY"] = tavily_key  # visible in CFN; prefer a secret store in prod
 
-        runtime = agentcore.CfnRuntime(
-            self, "AgentRuntime", agent_runtime_name="agentic_rag_agent", role_arn=agent_role.role_arn,
-            agent_runtime_artifact=agentcore.CfnRuntime.AgentRuntimeArtifactProperty(
-                container_configuration=agentcore.CfnRuntime.ContainerConfigurationProperty(
-                    container_uri=image.image_uri)),
-            network_configuration=agentcore.CfnRuntime.NetworkConfigurationProperty(network_mode="PUBLIC"),
-            environment_variables=env,
-        )
-        runtime.node.add_dependency(agent_role)
+            runtime = agentcore.CfnRuntime(
+                self, "AgentRuntime", agent_runtime_name="agentic_rag_agent", role_arn=agent_role.role_arn,
+                agent_runtime_artifact=agentcore.CfnRuntime.AgentRuntimeArtifactProperty(
+                    container_configuration=agentcore.CfnRuntime.ContainerConfigurationProperty(
+                        container_uri=image.image_uri)),
+                network_configuration=agentcore.CfnRuntime.NetworkConfigurationProperty(network_mode="PUBLIC"),
+                environment_variables=env,
+            )
+            runtime.node.add_dependency(agent_role)
 
         # ---------- Lambda + HTTP API ----------
         fn = _lambda.Function(
@@ -167,11 +172,12 @@ class RagStack(Stack):
             code=_lambda.Code.from_asset(os.path.join(ROOT, "lambda", "invoke_agent"),
                                          exclude=["requirements.txt", "__pycache__"]),
             timeout=Duration.seconds(120), memory_size=256,
-            environment={"AGENT_RUNTIME_ARN": runtime.attr_agent_runtime_arn},
         )
-        fn.add_to_role_policy(iam.PolicyStatement(
-            actions=["bedrock-agentcore:InvokeAgentRuntime"],
-            resources=[runtime.attr_agent_runtime_arn, f"{runtime.attr_agent_runtime_arn}/*"]))
+        if runtime:
+            fn.add_environment("AGENT_RUNTIME_ARN", runtime.attr_agent_runtime_arn)
+            fn.add_to_role_policy(iam.PolicyStatement(
+                actions=["bedrock-agentcore:InvokeAgentRuntime"],
+                resources=[runtime.attr_agent_runtime_arn, f"{runtime.attr_agent_runtime_arn}/*"]))
 
         api = apigw.HttpApi(self, "ChatApi", api_name="agentic-rag-api")
         api.add_routes(path="/chat", methods=[apigw.HttpMethod.POST],
@@ -184,4 +190,5 @@ class RagStack(Stack):
         CfnOutput(self, "KnowledgeBaseId", value=kb.attr_knowledge_base_id)
         CfnOutput(self, "DataSourceId", value=data_source.attr_data_source_id)
         CfnOutput(self, "DocsBucketName", value=docs.bucket_name)
-        CfnOutput(self, "AgentRuntimeArn", value=runtime.attr_agent_runtime_arn)
+        if runtime:
+            CfnOutput(self, "AgentRuntimeArn", value=runtime.attr_agent_runtime_arn)

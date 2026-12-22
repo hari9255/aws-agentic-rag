@@ -81,10 +81,14 @@ def lambda_handler(event, context):
         return _resp(400, {"error": "'session_id' must be a string of 33-256 characters"})
     user_id = str(data.get("user_id") or "anonymous")[:128]
 
+    runtime_arn = os.environ.get("AGENT_RUNTIME_ARN")
+    if not runtime_arn:
+        return _resp(503, {"error": "Agent is not deployed yet"})
+
     payload = {"prompt": message.strip(), "actor_id": user_id}
     try:
         response = _agentcore().invoke_agent_runtime(
-            agentRuntimeArn=os.environ["AGENT_RUNTIME_ARN"],
+            agentRuntimeArn=runtime_arn,
             runtimeSessionId=session_id,
             contentType="application/json",
             accept="application/json",

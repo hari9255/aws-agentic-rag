@@ -57,7 +57,9 @@ jobs:
         run: >-
           cdk deploy --require-approval never --outputs-file outputs.json
           -c enable_memory=${{ vars.ENABLE_MEMORY || 'true' }}
+          -c enable_agentcore=${{ vars.ENABLE_AGENTCORE || 'true' }}
       - name: Ingest documents into the Knowledge Base
+        if: vars.ENABLE_AGENTCORE != 'false'
         run: |
           out() { jq -r ".AgenticRagStack.$1" infra/outputs.json; }
           KB=$(out KnowledgeBaseId); DS=$(out DataSourceId)
@@ -74,7 +76,17 @@ jobs:
             sleep 10
           done
           exit 1
+      - name: Check Lambda responds (AgentCore off)
+        if: vars.ENABLE_AGENTCORE == 'false'
+        run: |
+          URL=$(jq -r .AgenticRagStack.ApiUrl infra/outputs.json)
+          echo "ApiUrl: $URL"
+          CODE=$(curl -sS --retry 3 --max-time 35 -o response.json -w '%{http_code}' \
+            -X POST "$URL" -H 'content-type: application/json' -d '{"message":"ping"}')
+          echo "HTTP $CODE $(cat response.json)"
+          test "$CODE" = 503 && jq -e '.error == "Agent is not deployed yet"' response.json
       - name: Smoke test
+        if: vars.ENABLE_AGENTCORE != 'false'
         run: |
           URL=$(jq -r .AgenticRagStack.ApiUrl infra/outputs.json)
           curl --fail-with-body -sS --retry 3 --retry-delay 20 --retry-all-errors --max-time 35 \
