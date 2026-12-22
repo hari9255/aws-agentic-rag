@@ -1,0 +1,82 @@
+name: ci
+on:
+  push: { branches: [main] }
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - run: pip install -r requirements-dev.txt
+      - run: ruff check .
+      - run: pytest -q
+      - run: npm install -g aws-cdk
+      - name: cdk synth
+        working-directory: infra
+        env:
+          CDK_DEFAULT_REGION: us-east-1
+        run: cdk synth --quiet
+
+  deploy:
+    needs: test
+    # Skipped until the AWS_DEPLOY_ROLE_ARN repository variable is set (see README).
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request' && vars.AWS_DEPLOY_ROLE_ARN != ''
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write   # OIDC: short-lived AWS credentials, no stored keys
+    concurrency:
+      group: deploy-production
+      cancel-in-progress: false
+    env:
+      AWS_REGION: us-east-1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - uses: actions/setup-node@v4
+        with: { node-version: "22" }
+      - uses: docker/setup-qemu-action@v3   # the agent image is ARM64
+        with: { platforms: arm64 }
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - run: pip install -r requirements-dev.txt
+      - run: npm install -g aws-cdk
+      - name: cdk deploy
+        working-directory: infra
+        run: cdk deploy --require-approval never --outputs-file outputs.json
+      - name: Ingest documents into the Knowledge Base
+        run: |
+          out() { jq -r ".AgenticRagStack.$1" infra/outputs.json; }
+          KB=$(out KnowledgeBaseId); DS=$(out DataSourceId)
+          JOB=$(aws bedrock-agent start-ingestion-job --knowledge-base-id "$KB" --data-source-id "$DS" \
+            --query ingestionJob.ingestionJobId --output text)
+          for _ in $(seq 60); do
+            STATUS=$(aws bedrock-agent get-ingestion-job --knowledge-base-id "$KB" --data-source-id "$DS" \
+              --ingestion-job-id "$JOB" --query ingestionJob.status --output text)
+            echo "ingestion: $STATUS"
+            case "$STATUS" in
+              COMPLETE) exit 0 ;;
+              FAILED|STOPPED) exit 1 ;;
+            esac
+            sleep 10
+          done
+          exit 1
+      - name: Smoke test
+        run: |
+          URL=$(jq -r .AgenticRagStack.ApiUrl infra/outputs.json)
+          curl --fail-with-body -sS --retry 3 --retry-delay 20 --retry-all-errors --max-time 35 \
+            -X POST "$URL" -H 'content-type: application/json' \
+            -d '{"message":"How many remote days are allowed?","user_id":"ci-smoke-test"}' \
+            | tee response.json
+          jq -e '.answer | length > 0' response.json

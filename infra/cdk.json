@@ -1,0 +1,6 @@
+{
+  "app": "python app.py",
+  "context": {
+    "model_id": "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
+  }
+}

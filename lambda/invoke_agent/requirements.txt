@@ -1,0 +1,2 @@
+# boto3 is provided by the Lambda runtime; pinned here only for local use.
+boto3>=1.40.0
