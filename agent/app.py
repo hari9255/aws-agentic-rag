@@ -9,7 +9,7 @@ from strands.models import BedrockModel
 import memory
 from tools import reset_sources, search_knowledge_base, web_search
 
-MODEL_ID = os.environ.get("MODEL_ID", "us.anthropic.claude-sonnet-4-5-20250929-v1:0")
+MODEL_ID = os.environ.get("MODEL_ID", "global.anthropic.claude-sonnet-4-5-20250929-v1:0")
 
 SYSTEM_PROMPT = """You are a helpful research assistant.
 1. For factual questions, call search_knowledge_base first.

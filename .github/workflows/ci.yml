@@ -22,7 +22,7 @@ jobs:
       - name: cdk synth
         working-directory: infra
         env:
-          CDK_DEFAULT_REGION: us-east-1
+          CDK_DEFAULT_REGION: ap-south-1
         run: cdk synth --quiet
 
   deploy:
@@ -37,7 +37,7 @@ jobs:
       group: deploy-production
       cancel-in-progress: false
     env:
-      AWS_REGION: us-east-1
+      AWS_REGION: ap-south-1
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

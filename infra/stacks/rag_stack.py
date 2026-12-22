@@ -23,7 +23,7 @@ EMBED_DIM = 1024
 class RagStack(Stack):
     def __init__(self, scope: Construct, cid: str, **kwargs) -> None:
         super().__init__(scope, cid, **kwargs)
-        model_id = self.node.try_get_context("model_id") or "us.anthropic.claude-sonnet-4-5-20250929-v1:0"
+        model_id = self.node.try_get_context("model_id") or "global.anthropic.claude-sonnet-4-5-20250929-v1:0"
         tavily_key = self.node.try_get_context("tavily_api_key")  # optional
 
         # ---------- Knowledge Base (S3 docs -> S3 Vectors) ----------

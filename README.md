@@ -16,7 +16,7 @@ Client -> API Gateway (HTTP API, POST /chat) -> Lambda -> AgentCore Runtime (Str
 
 ## Prerequisites
 AWS credentials, Docker (builds the ARM64 agent image), Node + `npm i -g aws-cdk`, Python 3.12,
-Bedrock model access for Claude Sonnet 4.5 and Titan Text Embeddings V2 in your region (default `us-east-1`).
+Bedrock model access for Claude Sonnet 4.5 and Titan Text Embeddings V2 in your region (default `ap-south-1`).
 
 ## Deploy
 ```bash
@@ -35,9 +35,9 @@ curl -X POST <ApiUrl> -H 'content-type: application/json' \
 
 ## CI/CD (GitHub Actions)
 Pushes to `main` run lint, tests and `cdk synth`, then deploy, ingest the docs and smoke-test the API.
-The deploy job is skipped until `AWS_DEPLOY_ROLE_ARN` is set. One-time setup, in AWS CloudShell (`us-east-1`):
+The deploy job is skipped until `AWS_DEPLOY_ROLE_ARN` is set. One-time setup, in AWS CloudShell (`ap-south-1`):
 ```bash
-npx -y aws-cdk bootstrap aws://$(aws sts get-caller-identity --query Account --output text)/us-east-1
+npx -y aws-cdk bootstrap aws://$(aws sts get-caller-identity --query Account --output text)/ap-south-1
 aws cloudformation deploy --stack-name agentic-rag-github-oidc --template-file github-oidc.yaml \
   --capabilities CAPABILITY_NAMED_IAM --parameter-overrides SubjectPrefix=<prefix>
 aws cloudformation describe-stacks --stack-name agentic-rag-github-oidc --query "Stacks[0].Outputs"
