@@ -123,6 +123,33 @@ curl -X POST <ApiUrl> -H 'content-type: application/json' \
 The endpoint has no authentication. Anyone with the URL can use it at your cost, so keep it
 private or add an authorizer.
 
+## Deploy Lambda first, add AgentCore later
+
+While AgentCore is not enabled, deploy only the API, Lambda and document storage:
+
+```bash
+gh variable set ENABLE_AGENTCORE --body false
+gh workflow run ci
+```
+
+This was verified on 2026-12-22: `POST /chat` answers `503 {"error": "Agent is not deployed yet"}`.
+Documents are not ingested in this mode.
+
+To add AgentCore once AWS has raised the quotas:
+
+```bash
+gh variable delete ENABLE_AGENTCORE
+gh workflow run ci
+```
+
+That second step has not been run yet.
+
+### Asking AWS to enable the account
+
+Open **Support Center > Create case** with case type *Account and billing*, service *Account
+Activation*, category *Account Verification*. Include the zero quotas and any error request IDs.
+The case for this account is `179794708200258`.
+
 ## Troubleshooting
 
 ### `Access Denied during CreateMemory ... Contact customer support`
