@@ -15,6 +15,15 @@ git push -> GitHub Actions -> cdk deploy -> API Gateway -> Lambda -> AgentCore R
 - [GitHub CLI](https://cli.github.com) signed in (`gh auth login`), plus Git and Node.js 22 or later.
 - AWS console region set to **Asia Pacific (Mumbai) ap-south-1**.
 
+## Before you deploy: check your quotas
+
+In **Service Quotas** (`ap-south-1`), compare *Applied account-level quota value* with the default:
+
+- **Amazon Bedrock:** search `Sonnet 4.5`; the *Global cross-region* requests and tokens per minute must not be 0.
+- **Amazon Bedrock AgentCore:** *Active Session Workloads per Account* must not be 0.
+
+If they are 0, the deployment cannot work yet. Ask AWS Support to enable them first.
+
 ## 1. Get the code into your own repository
 
 To start a new repository from a copy of this code:
@@ -100,7 +109,7 @@ stack, loads `sample_docs/` into the Knowledge Base and calls the API.
 
 ## 5. Check it works
 
-> **Not yet verified.** The first deployment on 2026-12-22 stopped at AgentCore Memory (see
+> **Not yet verified.** No deployment had succeeded as of 2026-12-22 because of account limits (see
 > Troubleshooting), so the steps in this section have not been run against a live endpoint.
 
 A green run means the smoke test got an answer. The URL is the `ApiUrl` output of
@@ -131,6 +140,17 @@ gh workflow run ci
 
 If it still fails after that, open an AWS Support case and quote the error and its Request ID.
 CDK removes the rolled-back `AgenticRagStack` itself on the next deploy.
+
+### `maxAgents limit exceeded for account`
+
+AgentCore Runtime is not enabled for the account. On 2026-12-22 the applied quotas were 0 for
+AgentCore sessions (default 2,500) and for Claude Sonnet 4.5 requests and tokens per minute
+(defaults 10,000 and 5,000,000). Only AWS can lift this; changing the code does not help.
+
+### Deploying without memory
+
+If only `CreateMemory` is refused, `gh variable set ENABLE_MEMORY --body false` deploys without
+conversation or long-term memory. Run `gh variable delete ENABLE_MEMORY` to turn it back on.
 
 ## Remove everything
 
