@@ -63,6 +63,10 @@ git remote remove origin
 gh repo create <new-repo-name> --private --source . --remote origin --push
 ```
 
+When the push finishes, the repository page on GitHub shows the code.
+
+![Repository on GitHub](images/15-github-repo.jpg)
+
 The first run tests the code and skips the deploy job, because no deploy role is set yet.
 
 To deploy to the same AWS account again from this same repository, skip to step 5.
@@ -132,6 +136,12 @@ Tell GitHub which role to use:
 gh variable set AWS_DEPLOY_ROLE_ARN --body <RoleArn>
 ```
 
+The variables are listed under **Settings > Secrets and variables > Actions > Variables**, where you
+can also add or edit them instead of using `gh`. The screenshot also shows `ENABLE_AGENTCORE`, which
+option A adds.
+
+![Repository variables](images/16-github-variables.jpg)
+
 Then pick one option.
 
 **Option A: Lambda only**, while AgentCore is not enabled. This is what is deployed now.
@@ -148,6 +158,14 @@ gh run watch
 gh workflow run ci
 gh run watch
 ```
+
+Instead of `gh workflow run ci`, you can open **Actions > ci > Run workflow** and keep the `main` branch.
+
+![Run workflow button](images/17-github-run-workflow.jpg)
+
+A successful run shows green ticks on both `test` and `deploy`.
+
+![Successful workflow run](images/18-github-run-success.jpg)
 
 After this, every push to `main` deploys automatically.
 
