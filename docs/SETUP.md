@@ -8,6 +8,28 @@ git push -> GitHub Actions -> cdk deploy -> API Gateway -> Lambda -> AgentCore R
                                                       Knowledge Base (S3 + S3 Vectors), Memory
 ```
 
+## Contents
+
+1. [Check your quotas](#1-check-your-quotas)
+2. [Get the code](#2-get-the-code-into-your-own-repository)
+3. [Bootstrap CDK](#3-bootstrap-cdk-once-per-account-and-region)
+4. [Create the GitHub deploy role](#4-create-the-role-github-actions-uses)
+5. [Deploy](#5-deploy)
+6. [Check it works](#6-check-it-works)
+7. [Ask AWS to enable AgentCore](#7-ask-aws-to-enable-the-account)
+8. [Add AgentCore](#8-add-agentcore)
+
+[Troubleshooting](#troubleshooting) | [Remove everything](#remove-everything)
+
+## Status on 2026-12-22
+
+| Part | State |
+|---|---|
+| API Gateway, Lambda, S3, Knowledge Base | Deployed |
+| Agent (AgentCore Runtime and Memory) | Not deployed: account quotas are 0 |
+| Documents loaded into the Knowledge Base | Not yet |
+| AWS support case `179794708200258` | Filed, waiting for AWS |
+
 ## Before you start
 
 - An AWS account that has finished verification. New accounts can take up to two days, and
@@ -15,16 +37,22 @@ git push -> GitHub Actions -> cdk deploy -> API Gateway -> Lambda -> AgentCore R
 - [GitHub CLI](https://cli.github.com) signed in (`gh auth login`), plus Git and Node.js 22 or later.
 - AWS console region set to **Asia Pacific (Mumbai) ap-south-1**.
 
-## Before you deploy: check your quotas
+## 1. Check your quotas
 
-In **Service Quotas** (`ap-south-1`), compare *Applied account-level quota value* with the default:
+Open **Service Quotas** (`ap-south-1`) and compare *Applied account-level quota value* with the default.
 
-- **Amazon Bedrock:** search `Sonnet 4.5`; the *Global cross-region* requests and tokens per minute must not be 0.
-- **Amazon Bedrock AgentCore:** *Active Session Workloads per Account* must not be 0.
+**Amazon Bedrock:** search `tokens per minute for Anthropic Claude Sonnet 4.5`.
 
-If they are 0, the deployment cannot work yet. Ask AWS Support to enable them first.
+![Bedrock quota showing 0 applied](images/13-quota-bedrock.jpg)
 
-## 1. Get the code into your own repository
+**Amazon Bedrock AgentCore:** search `Active Session Workloads`.
+
+![AgentCore quota showing 0 applied](images/14-quota-agentcore.jpg)
+
+If the applied value is 0, as above, the agent cannot run. You can still deploy the Lambda (step 5,
+option A) and ask AWS to enable the account (step 7).
+
+## 2. Get the code into your own repository
 
 To start a new repository from a copy of this code:
 
@@ -37,9 +65,9 @@ gh repo create <new-repo-name> --private --source . --remote origin --push
 
 The first run tests the code and skips the deploy job, because no deploy role is set yet.
 
-To deploy to the same AWS account again from this same repository, skip to step 4.
+To deploy to the same AWS account again from this same repository, skip to step 5.
 
-## 2. Bootstrap CDK (once per account and region)
+## 3. Bootstrap CDK (once per account and region)
 
 Create the bootstrap template file:
 
@@ -66,7 +94,7 @@ Wait for `CREATE_COMPLETE` (about two minutes; use the refresh button).
 > The default bootstrap deploys with administrator rights. Anyone who can push to `main`
 > can therefore change anything in this AWS account.
 
-## 3. Create the role GitHub Actions uses
+## 4. Create the role GitHub Actions uses
 
 GitHub signs in to AWS with short-lived credentials (OIDC), so no access keys are stored.
 
@@ -96,59 +124,100 @@ Tick the acknowledgement, submit, then copy **RoleArn** from the **Outputs** tab
 The role name is fixed, so an account holds one of these stacks. To connect a different
 repository, update this stack with the new prefix instead of creating a second one.
 
-## 4. Deploy
+## 5. Deploy
+
+Tell GitHub which role to use:
 
 ```bash
 gh variable set AWS_DEPLOY_ROLE_ARN --body <RoleArn>
+```
+
+Then pick one option.
+
+**Option A: Lambda only**, while AgentCore is not enabled. This is what is deployed now.
+
+```bash
+gh variable set ENABLE_AGENTCORE --body false
 gh workflow run ci
 gh run watch
 ```
 
-After this, every push to `main` deploys automatically. The workflow runs the tests, deploys the
-stack, loads `sample_docs/` into the Knowledge Base and calls the API.
+**Option B: everything**, when your quotas are above 0.
 
-## 5. Check it works
+```bash
+gh workflow run ci
+gh run watch
+```
 
-> **Not yet verified.** No deployment had succeeded as of 2026-12-22 because of account limits (see
-> Troubleshooting), so the steps in this section have not been run against a live endpoint.
+After this, every push to `main` deploys automatically.
 
-A green run means the smoke test got an answer. The URL is the `ApiUrl` output of
-**CloudFormation > AgenticRagStack > Outputs** (`ap-south-1`).
+When the run succeeds, **CloudFormation > AgenticRagStack > Outputs** shows the API address.
+
+![Stack outputs](images/08-stack-outputs.jpg)
+
+**Lambda > Functions** lists three functions. `InvokeAgentFn` serves the API; the other two are CDK helpers.
+
+![Lambda functions](images/09-lambda-functions.jpg)
+
+Its overview shows API Gateway as the trigger.
+
+![Lambda function with API Gateway trigger](images/10-lambda-api-trigger.jpg)
+
+## 6. Check it works
 
 ```bash
 curl -X POST <ApiUrl> -H 'content-type: application/json' \
   -d '{"message":"How many remote days are allowed?","user_id":"alice"}'
 ```
 
-The endpoint has no authentication. Anyone with the URL can use it at your cost, so keep it
-private or add an authorizer.
+| Deployment | Expected response |
+|---|---|
+| Option A (verified on 2026-12-22) | `503 {"error": "Agent is not deployed yet"}` |
+| Option B (not yet verified) | `200` with `answer`, `sources`, `session_id` |
 
-## Deploy Lambda first, add AgentCore later
+The endpoint has no authentication. Once the agent is deployed, anyone with the URL can use it at
+your cost, so keep it private or add an authorizer.
 
-While AgentCore is not enabled, deploy only the API, Lambda and document storage:
+## 7. Ask AWS to enable the account
 
-```bash
-gh variable set ENABLE_AGENTCORE --body false
-gh workflow run ci
-```
+Needed only if the quotas in step 1 are 0. Open **Support Center**, describe the problem, then choose
+**Create a case** with these values:
 
-This was verified on 2026-12-22: `POST /chat` answers `503 {"error": "Agent is not deployed yet"}`.
-Documents are not ingested in this mode.
+| Field | Value |
+|---|---|
+| Case type | Account and billing |
+| Service | Account Activation |
+| Category | Account Verification |
+| Severity | General question |
+| Contact | Web |
 
-To add AgentCore once AWS has raised the quotas:
+![Support case form](images/11-support-case-form.jpg)
+
+Description used for this account (replace the account ID and request IDs with yours):
+
+> My new account 909096719717 has applied quotas of 0 in ap-south-1 for Amazon Bedrock AgentCore
+> (for example Active Session Workloads, default 2,500) and Amazon Bedrock Claude Sonnet 4.5
+> (requests and tokens per minute). CreateMemory returns AccessDenied (request ID
+> 7ce7aefa-af5d-4ccd-81e0-33aa5e1e7bef) and CreateAgentRuntime returns "maxAgents limit exceeded"
+> (request ID 6e95dfc4-96b6-4a19-b379-e45f2b73dfe1). CloudShell shows AccountNotVerified. Please
+> complete account verification and enable these services with their default quotas.
+
+The case then appears under **Support Cases**.
+
+![Support case history](images/12-support-case-history.jpg)
+
+## 8. Add AgentCore
+
+When AWS confirms and the quotas in step 1 are above 0:
 
 ```bash
 gh variable delete ENABLE_AGENTCORE
 gh workflow run ci
+gh run watch
 ```
 
-That second step has not been run yet.
-
-### Asking AWS to enable the account
-
-Open **Support Center > Create case** with case type *Account and billing*, service *Account
-Activation*, category *Account Verification*. Include the zero quotas and any error request IDs.
-The case for this account is `179794708200258`.
+The run then adds the agent and memory, loads `sample_docs/` into the Knowledge Base and calls the
+API. This step has not been run yet.
 
 ## Troubleshooting
 
