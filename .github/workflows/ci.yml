@@ -54,7 +54,9 @@ jobs:
       - run: npm install -g aws-cdk
       - name: cdk deploy
         working-directory: infra
-        run: cdk deploy --require-approval never --outputs-file outputs.json
+        run: >-
+          cdk deploy --require-approval never --outputs-file outputs.json
+          -c enable_memory=${{ vars.ENABLE_MEMORY || 'true' }}
       - name: Ingest documents into the Knowledge Base
         run: |
           out() { jq -r ".AgenticRagStack.$1" infra/outputs.json; }

@@ -86,24 +86,28 @@ class RagStack(Stack):
         )
 
         # ---------- AgentCore Memory ----------
-        mem_role = iam.Role(self, "MemoryRole",
-                            assumed_by=iam.ServicePrincipal("bedrock-agentcore.amazonaws.com"))
-        mem_role.add_to_policy(iam.PolicyStatement(
-            actions=["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
-            resources=["arn:aws:bedrock:*::foundation-model/*",
-                       f"arn:aws:bedrock:{self.region}:{self.account}:inference-profile/*"]))
-        memory = agentcore.CfnMemory(
-            self, "Memory", name="agentic_rag_memory", event_expiry_duration=30,
-            memory_execution_role_arn=mem_role.role_arn,
-            memory_strategies=[
-                agentcore.CfnMemory.MemoryStrategyProperty(
-                    semantic_memory_strategy=agentcore.CfnMemory.SemanticMemoryStrategyProperty(
-                        name="facts", namespaces=["/users/{actorId}/facts"])),
-                agentcore.CfnMemory.MemoryStrategyProperty(
-                    user_preference_memory_strategy=agentcore.CfnMemory.UserPreferenceMemoryStrategyProperty(
-                        name="preferences", namespaces=["/users/{actorId}/preferences"])),
-            ],
-        )
+        # -c enable_memory=false deploys without it (e.g. while AWS still refuses CreateMemory).
+        enable_memory = str(self.node.try_get_context("enable_memory")).lower() != "false"
+        memory = None
+        if enable_memory:
+            mem_role = iam.Role(self, "MemoryRole",
+                                assumed_by=iam.ServicePrincipal("bedrock-agentcore.amazonaws.com"))
+            mem_role.add_to_policy(iam.PolicyStatement(
+                actions=["bedrock:InvokeModel", "bedrock:InvokeModelWithResponseStream"],
+                resources=["arn:aws:bedrock:*::foundation-model/*",
+                           f"arn:aws:bedrock:{self.region}:{self.account}:inference-profile/*"]))
+            memory = agentcore.CfnMemory(
+                self, "Memory", name="agentic_rag_memory", event_expiry_duration=30,
+                memory_execution_role_arn=mem_role.role_arn,
+                memory_strategies=[
+                    agentcore.CfnMemory.MemoryStrategyProperty(
+                        semantic_memory_strategy=agentcore.CfnMemory.SemanticMemoryStrategyProperty(
+                            name="facts", namespaces=["/users/{actorId}/facts"])),
+                    agentcore.CfnMemory.MemoryStrategyProperty(
+                        user_preference_memory_strategy=agentcore.CfnMemory.UserPreferenceMemoryStrategyProperty(
+                            name="preferences", namespaces=["/users/{actorId}/preferences"])),
+                ],
+            )
 
         # ---------- Agent runtime (container image) ----------
         image = ecr_assets.DockerImageAsset(
@@ -123,12 +127,13 @@ class RagStack(Stack):
                        f"arn:aws:bedrock:{self.region}:{self.account}:inference-profile/*"]))
         agent_role.add_to_policy(iam.PolicyStatement(
             actions=["bedrock:Retrieve"], resources=[kb.attr_knowledge_base_arn]))
-        agent_role.add_to_policy(iam.PolicyStatement(
-            actions=["bedrock-agentcore:CreateEvent", "bedrock-agentcore:ListEvents",
-                     "bedrock-agentcore:GetEvent", "bedrock-agentcore:ListSessions",
-                     "bedrock-agentcore:RetrieveMemoryRecords",
-                     "bedrock-agentcore:ListMemoryRecords", "bedrock-agentcore:GetMemory"],
-            resources=[memory.attr_memory_arn]))
+        if memory:
+            agent_role.add_to_policy(iam.PolicyStatement(
+                actions=["bedrock-agentcore:CreateEvent", "bedrock-agentcore:ListEvents",
+                         "bedrock-agentcore:GetEvent", "bedrock-agentcore:ListSessions",
+                         "bedrock-agentcore:RetrieveMemoryRecords",
+                         "bedrock-agentcore:ListMemoryRecords", "bedrock-agentcore:GetMemory"],
+                resources=[memory.attr_memory_arn]))
         agent_role.add_to_policy(iam.PolicyStatement(
             actions=["logs:CreateLogGroup", "logs:CreateLogStream", "logs:PutLogEvents",
                      "logs:DescribeLogStreams"],
@@ -138,9 +143,10 @@ class RagStack(Stack):
 
         env = {
             "KNOWLEDGE_BASE_ID": kb.attr_knowledge_base_id,
-            "MEMORY_ID": memory.attr_memory_id,
             "MODEL_ID": model_id,
         }
+        if memory:
+            env["MEMORY_ID"] = memory.attr_memory_id
         if tavily_key:
             env["TAVILY_API_KEY"] = tavily_key  # visible in CFN; prefer a secret store in prod
 
