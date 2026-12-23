@@ -1,0 +1,6 @@
+anthropic==2.25.0
+psycopg[binary]==3.3.10
+fastembed==0.10.0
+pypdf==7.4.2
+boto3==1.45.7
+certifi==2026.11.20

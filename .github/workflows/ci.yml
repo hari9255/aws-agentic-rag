@@ -15,9 +15,16 @@ jobs:
         with: { python-version: "3.12" }
       - uses: actions/setup-node@v4
         with: { node-version: "22" }
-      - run: pip install -r requirements-dev.txt
+      - run: pip install -r requirements-dev.txt -r app/requirements.txt
       - run: ruff check .
       - run: pytest -q
+      - name: Build the image and run the embedding model with no network
+        run: |
+          docker build -t agentic-rag app
+          docker run --rm --network none --entrypoint python agentic-rag \
+            -c "import embeddings, chat, upload, ingest; print(embeddings.embed_query('hello').count(',') + 1)" \
+            | tee dims.txt
+          grep -qx 384 dims.txt
       - run: npm install -g aws-cdk
       - name: cdk synth
         working-directory: infra
@@ -44,8 +51,6 @@ jobs:
         with: { python-version: "3.12" }
       - uses: actions/setup-node@v4
         with: { node-version: "22" }
-      - uses: docker/setup-qemu-action@v3   # the agent image is ARM64
-        with: { platforms: arm64 }
       - uses: aws-actions/configure-aws-credentials@v4
         with:
           role-to-assume: ${{ vars.AWS_DEPLOY_ROLE_ARN }}
@@ -54,43 +59,18 @@ jobs:
       - run: npm install -g aws-cdk
       - name: cdk deploy
         working-directory: infra
-        run: >-
-          cdk deploy --require-approval never --outputs-file outputs.json
-          -c enable_memory=${{ vars.ENABLE_MEMORY || 'true' }}
-          -c enable_agentcore=${{ vars.ENABLE_AGENTCORE || 'true' }}
-      - name: Ingest documents into the Knowledge Base
-        if: vars.ENABLE_AGENTCORE != 'false'
+        run: cdk deploy --require-approval never --outputs-file outputs.json
+      - name: Upload the sample document
         run: |
-          out() { jq -r ".AgenticRagStack.$1" infra/outputs.json; }
-          KB=$(out KnowledgeBaseId); DS=$(out DataSourceId)
-          JOB=$(aws bedrock-agent start-ingestion-job --knowledge-base-id "$KB" --data-source-id "$DS" \
-            --query ingestionJob.ingestionJobId --output text)
-          for _ in $(seq 60); do
-            STATUS=$(aws bedrock-agent get-ingestion-job --knowledge-base-id "$KB" --data-source-id "$DS" \
-              --ingestion-job-id "$JOB" --query ingestionJob.status --output text)
-            echo "ingestion: $STATUS"
-            case "$STATUS" in
-              COMPLETE) exit 0 ;;
-              FAILED|STOPPED) exit 1 ;;
-            esac
-            sleep 10
-          done
-          exit 1
-      - name: Check Lambda responds (AgentCore off)
-        if: vars.ENABLE_AGENTCORE == 'false'
+          BUCKET=$(jq -r .AgenticRagStack.DocsBucketName infra/outputs.json)
+          aws s3 cp sample_docs/company_handbook.md "s3://$BUCKET/documents/hr/company_handbook.md"
+      - name: Check both APIs reject a request without a token
         run: |
           URL=$(jq -r .AgenticRagStack.ApiUrl infra/outputs.json)
           echo "ApiUrl: $URL"
-          CODE=$(curl -sS --retry 3 --max-time 35 -o response.json -w '%{http_code}' \
-            -X POST "$URL" -H 'content-type: application/json' -d '{"message":"ping"}')
-          echo "HTTP $CODE $(cat response.json)"
-          test "$CODE" = 503 && jq -e '.error == "Agent is not deployed yet"' response.json
-      - name: Smoke test
-        if: vars.ENABLE_AGENTCORE != 'false'
-        run: |
-          URL=$(jq -r .AgenticRagStack.ApiUrl infra/outputs.json)
-          curl --fail-with-body -sS --retry 3 --retry-delay 20 --retry-all-errors --max-time 35 \
-            -X POST "$URL" -H 'content-type: application/json' \
-            -d '{"message":"How many remote days are allowed?","user_id":"ci-smoke-test"}' \
-            | tee response.json
-          jq -e '.answer | length > 0' response.json
+          for request in "POST /chat" "GET /documents"; do
+            set -- $request
+            CODE=$(curl -sS --retry 3 --max-time 60 -o response.json -w '%{http_code}' -X "$1" "$URL$2")
+            echo "$request -> HTTP $CODE $(cat response.json)"
+            test "$CODE" = 401
+          done

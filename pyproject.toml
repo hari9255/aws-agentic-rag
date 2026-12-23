@@ -6,5 +6,5 @@ target-version = "py312"
 select = ["E4", "E7", "E9", "F"]
 
 [tool.pytest.ini_options]
-pythonpath = ["lambda/invoke_agent", "agent"]
+pythonpath = ["app"]
 testpaths = ["tests"]

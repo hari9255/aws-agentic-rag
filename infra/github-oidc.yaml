@@ -1,5 +1,5 @@
 # One-time setup, run with admin credentials (e.g. in the CloudFormation console). Creates the role that
-# GitHub Actions assumes via OIDC. It can only use the CDK bootstrap roles and run KB ingestion.
+# GitHub Actions assumes via OIDC. It can only use the CDK bootstrap roles and upload documents.
 AWSTemplateFormatVersion: "2010-09-09"
 Description: GitHub Actions OIDC deploy role for the agentic RAG stack
 
@@ -49,8 +49,8 @@ Resources:
                 Action: sts:AssumeRole
                 Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/cdk-hnb659fds-*-${AWS::AccountId}-${AWS::Region}"
               - Effect: Allow
-                Action: [bedrock:StartIngestionJob, bedrock:GetIngestionJob]
-                Resource: !Sub "arn:${AWS::Partition}:bedrock:${AWS::Region}:${AWS::AccountId}:knowledge-base/*"
+                Action: s3:PutObject
+                Resource: !Sub "arn:${AWS::Partition}:s3:::agentic-rag-docs-${AWS::AccountId}-${AWS::Region}/documents/*"
 
 Outputs:
   RoleArn:
