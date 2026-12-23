@@ -60,7 +60,7 @@ def run(question, client=None, search_fn=None):
         if round_no == MAX_ROUNDS:
             extra["tool_choice"] = {"type": "none"}  # out of rounds: answer now
         reply = client.beta.messages.create(
-            model=os.environ.get("MODEL_ID", "claude-opus-5-6"),
+            model=os.environ.get("MODEL_ID", "claude-haiku-4-5"),
             max_tokens=4000,
             system=SYSTEM,
             tools=tools,
