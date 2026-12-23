@@ -58,6 +58,8 @@ Errors: `400` bad input, `401` wrong token, `413` file too large, `429` rate lim
 
 ## Secrets
 
+**As built:** one secret, `aws_rag_tokens`, with three key/value pairs, in place of the three secrets below.
+
 Three secrets, created by hand in the Secrets Manager console and never written to code, GitHub or chat:
 
 - `agentic-rag/anthropic-api-key`: the key from the Claude Console

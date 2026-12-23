@@ -186,13 +186,16 @@ Check it was indexed: **CloudWatch > Log groups > AgenticRagStack-IngestFunction
 
 ## 8. Secrets
 
-Three secrets, with exactly these names. Never put their values in code, GitHub or a chat.
+**One secret** named `aws_rag_tokens` holds three key/value pairs. Never put the values in code, GitHub or a chat.
 
-| Name | Value |
+| Key | Value |
 |---|---|
-| `agentic-rag/anthropic-api-key` | API key from the Claude Console (**API keys > Create key**) |
-| `agentic-rag/api-token` | a random string; your clients send it |
-| `agentic-rag/admin-token` | a different random string; you send it to upload |
+| `anthropic-api-key` | API key from the Claude Console (**API keys > Create key**) |
+| `api-token` | a random string; your clients send it |
+| `admin-token` | a different random string; you send it to upload |
+
+The app recognises the keys by name, ignoring case and punctuation: one containing `anthropic`, one containing `admin`,
+and one other containing `token`.
 
 Make a random string (run twice):
 
@@ -200,21 +203,32 @@ Make a random string (run twice):
 $b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
 ```
 
-For each secret: **Secrets Manager > Store a new secret > Other type of secret > Plaintext**. Delete everything in the
-box, including `{"":""}`, and paste only the value. Red messages about DocumentDB at the top can be ignored.
+**Secrets Manager > Store a new secret > Other type of secret > Key/value**. Add the three rows (**Add row**), then
+**Next**, name it `aws_rag_tokens`, **Next**, **Next**, **Store**. Red messages about DocumentDB can be ignored.
 
-![Plaintext secret](images/12-secret-type-plaintext.jpg)
+![Secret type](images/12-secret-type-plaintext.jpg)
 
-**Next**, enter the name, then **Next**, **Next**, **Store**.
+(The screenshot shows the Plaintext tab; use the **Key/value** tab next to it.)
 
-![Secret name](images/13-secret-name.jpg)
+When done, the list shows the one secret:
+
+![Secret list](images/19-secret-list.jpg)
 
 In the Claude Console also allow **web search** for the organization. If you do not want web search, set
 `"WEB_SEARCH": "false"` in `infra/stacks/rag_stack.py`, otherwise questions fail.
 
 ## 9. Use it
 
-In PowerShell:
+Quickest test, from the repository folder. It asks for the two tokens without showing them, uploads the sample file,
+lists documents and asks a question. Pass your own address with `-Api`.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\test.ps1 -Api "https://<your-id>.execute-api.ap-south-1.amazonaws.com"
+```
+
+To copy a token: **Secrets Manager > aws_rag_tokens > Retrieve secret value**.
+
+Or call the APIs one by one:
 
 ```powershell
 $api = "https://<your-id>.execute-api.ap-south-1.amazonaws.com"
@@ -260,7 +274,7 @@ search.
 | `401` | wrong or missing token header |
 | `503 Database is waking up` | the database paused after 5 idle minutes; retry after 15 to 30 seconds |
 | `504` or `Service Unavailable` | first request after a deploy or long pause is slow; retry |
-| `500` from `/chat` | usually a secret is missing or misnamed; check the chat log group |
+| `500` from `/chat` | usually the secret or one of its keys is missing or misnamed; the chat log group names the keys it found |
 | `502 Claude API call failed` | bad API key, no credit, or web search not allowed |
 | a file shows `failed` | read its `error`; scanned PDFs have no selectable text |
 
@@ -275,7 +289,7 @@ In this order:
 1. CloudFormation: delete `AgenticRagStack`.
 2. RDS: delete the writer instance, then the cluster `agentic-rag-db` (no final snapshot).
 3. S3: **Empty**, then **Delete** `agentic-rag-docs-<account>-ap-south-1`. The stack keeps it on purpose.
-4. Secrets Manager: delete the three `agentic-rag/` secrets.
+4. Secrets Manager: delete `aws_rag_tokens`.
 5. CloudFormation: delete `agentic-rag-github-oidc`, then `CDKToolkit`.
 6. Delete the leftover `cdk-hnb659fds-*` bucket and ECR repository, the `cf-templates-*` bucket and leftover log groups.
 7. `gh variable delete AWS_DEPLOY_ROLE_ARN` (and `DB_ENDPOINT`, `DB_RESOURCE_ID`).
@@ -283,4 +297,4 @@ In this order:
 ## Costs
 
 The database charges only while running ($0.18 per capacity unit per hour) plus storage; Claude is billed by
-Anthropic per use; each secret costs a little per month; container images are stored in ECR.
+Anthropic per use; the secret costs a little per month; container images are stored in ECR.
