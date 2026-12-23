@@ -1,6 +1,6 @@
 {
   "app": "python app.py",
   "context": {
-    "model_id": "claude-haiku-4-5"
+    "model_id": "claude-haiku-5-5"
   }
 }

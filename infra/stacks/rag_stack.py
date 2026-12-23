@@ -22,7 +22,7 @@ SECRET_NAME = "aws_rag_tokens"
 class RagStack(Stack):
     def __init__(self, scope: Construct, cid: str, **kwargs) -> None:
         super().__init__(scope, cid, **kwargs)
-        model_id = self.node.try_get_context("model_id") or "claude-haiku-4-5"
+        model_id = self.node.try_get_context("model_id") or "claude-haiku-5-5"
 
         # ---------- Documents bucket (kept when the stack is deleted) ----------
         bucket = s3.Bucket(

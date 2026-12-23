@@ -27,7 +27,7 @@ SEARCH_TOOL = {
         "required": ["query"],
     },
 }
-WEB_SEARCH_TOOL = {"type": "web_search_20250305", "name": "web_search", "max_uses": 2}
+WEB_SEARCH_TOOL = {"type": "web_search_20260318", "name": "web_search", "max_uses": 2}
 
 
 class AgentTimeout(Exception):
@@ -60,11 +60,12 @@ def run(question, client=None, search_fn=None):
         if round_no == MAX_ROUNDS:
             extra["tool_choice"] = {"type": "none"}  # out of rounds: answer now
         reply = client.beta.messages.create(
-            model=os.environ.get("MODEL_ID", "claude-haiku-4-5"),
+            model=os.environ.get("MODEL_ID", "claude-haiku-5-5"),
             max_tokens=4000,
             system=SYSTEM,
             tools=tools,
             messages=messages,
+            output_config={"effort": "low"},
             timeout=remaining,
             **extra,
         )

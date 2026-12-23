@@ -22,7 +22,7 @@ No Bedrock and no AgentCore, so the zero limits on this account do not block it.
 | Repository | the existing `hari9255/aws-agentic-rag`, work on branch `lambda-container`, merge to `main` to deploy |
 | Infrastructure | CDK (Python), deployed by GitHub Actions with OIDC, as before |
 | Image | `public.ecr.aws/lambda/python:3.12`, x86_64 |
-| Model | `claude-haiku-4-5`, set by the `MODEL_ID` environment variable |
+| Model | `claude-haiku-5-5`, set by the `MODEL_ID` environment variable |
 | Vector database | Aurora PostgreSQL Serverless v2 with `pgvector`, express configuration, 0 to 4 capacity units, **created by hand in the console** (CloudFormation fails for it on this account) |
 | Database access | `psycopg` through Aurora's internet access gateway with a 15-minute IAM token; no VPC, NAT gateway or database password |
 | Embeddings | `BAAI/bge-small-en-v1.5` (384 numbers per chunk) run inside the container with `fastembed`; no extra API key |
@@ -78,7 +78,7 @@ caches them for 5 minutes.
 | `app/Dockerfile`, `app/requirements.txt` | new: Lambda image with `anthropic`, pinned |
 | `app/chat.py` | `POST /chat`: input checks, token check, error mapping |
 | `app/upload.py` | `POST` and `GET /documents`: check the filename, type and size, write the file to S3, list status |
-| `app/agent.py` | Claude tool loop: at most 4 rounds, with a time limit, basic web search |
+| `app/agent.py` | Claude tool loop: at most 4 rounds, with a time limit, `effort: low` |
 | `app/embeddings.py` | turn text into vectors; the model is downloaded while the image is built |
 | `app/search.py` | find the closest chunks with a pgvector cosine query |
 | `app/ingest.py` | create the extension and table, read the file from S3, split it into chunks, store them |
@@ -95,7 +95,7 @@ caches them for 5 minutes.
 - API Gateway waits at most 30 seconds. The Lambda stops at 29 seconds and limits tool rounds and web searches.
   If answers need longer, the next step is a streaming Function URL.
 - The Anthropic key is billed per use, outside AWS. Use a workspace with a spend limit. API throttling is set low.
-- Claude Haiku 4.5 costs $1 / $5 per million input / output tokens.
+- Claude Haiku 5.5 costs $0.10 / $0.50 per million input / output tokens (prompts up to 100K tokens).
 - Web search is charged per search and must be allowed in the Claude Console.
 
 ## S3 documents

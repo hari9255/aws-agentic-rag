@@ -20,7 +20,7 @@ QUERY   client -> POST /chat      -> chat Lambda -> pgvector + Claude -> answer 
 | `POST /documents?filename=a.pdf&category=hr` (file as body, 4 MB) | `x-admin-token` | upload a file |
 | `GET /documents` | `x-admin-token` | indexing status |
 
-The model is `claude-haiku-4-5` (context `model_id` in `infra/cdk.json`).
+The model is `claude-haiku-5-5` (context `model_id` in `infra/cdk.json`).
 
 Local checks:
 
