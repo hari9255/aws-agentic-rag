@@ -43,10 +43,9 @@ class RagStack(Stack):
             self, "Database",
             db_cluster_identifier="agentic-rag-db",
             engine="aurora-postgresql",
-            serverless_v2_scaling_configuration=rds.CfnDBCluster.ServerlessV2ScalingConfigurationProperty(
-                min_capacity=0, max_capacity=4, seconds_until_auto_pause=300),
         )
-        # Newer than this CDK version: no VPC, IAM sign-in only, writer instance created for us.
+        # Newer than this CDK version: no VPC, IAM sign-in only, writer instance created for us,
+        # scales from 0 to 4 capacity units. Set nothing else here.
         cluster.add_property_override("WithExpressConfiguration", True)
         cluster.apply_removal_policy(RemovalPolicy.DESTROY)
 
