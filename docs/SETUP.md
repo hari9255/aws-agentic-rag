@@ -1,273 +1,286 @@
-# Setup guide: deploy the agentic RAG app to AWS (ap-south-1)
+# Setup guide: agentic RAG on AWS, from zero
 
-This repeats the setup from an empty AWS account to a working `POST /chat` endpoint.
-Screenshots show account `909096719717`; yours will have your own account ID.
+Containerized Lambdas, the Claude API (key in Secrets Manager), pgvector on Aurora, S3 and API Gateway, deployed by
+GitHub Actions. Region: **Mumbai (`ap-south-1`)**.
 
 ```
-git push -> GitHub Actions -> cdk deploy -> API Gateway -> Lambda -> AgentCore Runtime
-                                                      Knowledge Base (S3 + S3 Vectors), Memory
+UPLOAD  you    -> POST /documents -> upload Lambda -> S3 -> ingest Lambda -> pgvector
+QUERY   client -> POST /chat      -> chat Lambda -> pgvector + Claude -> answer with sources
 ```
 
-## Contents
+The screenshots come from the first build on 2026-12-23. They show that account's ID and name; blur them before
+making the repository public. Your IDs, addresses and role names will differ.
 
-1. [Check your quotas](#1-check-your-quotas)
-2. [Get the code](#2-get-the-code-into-your-own-repository)
-3. [Bootstrap CDK](#3-bootstrap-cdk-once-per-account-and-region)
-4. [Create the GitHub deploy role](#4-create-the-role-github-actions-uses)
-5. [Deploy](#5-deploy)
-6. [Check it works](#6-check-it-works)
-7. [Ask AWS to enable AgentCore](#7-ask-aws-to-enable-the-account)
-8. [Add AgentCore](#8-add-agentcore)
+**Order:** 1 tools, 2 code, 3 CDK bootstrap, 4 deploy role, 5 database, 6 GitHub variables, 7 deploy, 8 secrets,
+9 use it, 10 check, 11 remove.
 
-[Troubleshooting](#troubleshooting) | [Remove everything](#remove-everything)
+**Redoing this in the same AWS account?** The names are fixed, so do [step 11](#11-remove-everything) first.
 
-## Status on 2026-12-22
+## 1. Tools and accounts
 
-| Part | State |
-|---|---|
-| API Gateway, Lambda, S3, Knowledge Base | Deployed |
-| Agent (AgentCore Runtime and Memory) | Not deployed: account quotas are 0 |
-| Documents loaded into the Knowledge Base | Not yet |
-| AWS support case `179794708200258` | Filed, waiting for AWS |
-
-## Before you start
-
-- An AWS account that has finished verification. New accounts can take up to two days, and
-  CloudShell stays blocked until then. This guide uses only the console, so it does not need CloudShell.
-- [GitHub CLI](https://cli.github.com) signed in (`gh auth login`), plus Git and Node.js 22 or later.
-- AWS console region set to **Asia Pacific (Mumbai) ap-south-1**.
-
-## 1. Check your quotas
-
-Open **Service Quotas** (`ap-south-1`) and compare *Applied account-level quota value* with the default.
-
-**Amazon Bedrock:** search `tokens per minute for Anthropic Claude Sonnet 4.5`.
-
-![Bedrock quota showing 0 applied](images/13-quota-bedrock.jpg)
-
-**Amazon Bedrock AgentCore:** search `Active Session Workloads`.
-
-![AgentCore quota showing 0 applied](images/14-quota-agentcore.jpg)
-
-If the applied value is 0, as above, the agent cannot run. You can still deploy the Lambda (step 5,
-option A) and ask AWS to enable the account (step 7).
+- Git, [GitHub CLI](https://cli.github.com), Node 22+, Python 3.12. Docker is **not** needed: GitHub builds the image.
+- `gh auth login`, then `gh auth status` should list the `repo` and `workflow` scopes.
+- An AWS account signed in at the console, with the region set to **Asia Pacific (Mumbai)**.
+- A Claude Console account at <https://platform.claude.com> with credit and a spend limit.
 
 ## 2. Get the code into your own repository
 
-To start a new repository from a copy of this code:
-
-```bash
-git clone https://github.com/hari9255/aws-agentic-rag.git
-cd aws-agentic-rag
-git remote remove origin
-gh repo create <new-repo-name> --private --source . --remote origin --push
+```powershell
+git clone https://github.com/hari9255/aws-agentic-rag.git aws-agentic-rag-manual
 ```
 
-When the push finishes, the repository page on GitHub shows the code.
-
-![Repository on GitHub](images/15-github-repo.jpg)
-
-The first run tests the code and skips the deploy job, because no deploy role is set yet.
-
-To deploy to the same AWS account again from this same repository, skip to step 5.
-
-## 3. Bootstrap CDK (once per account and region)
-
-Create the bootstrap template file:
-
-```bash
-npx -y aws-cdk bootstrap --show-template > cdk-bootstrap.yaml
+```powershell
+Set-Location aws-agentic-rag-manual
 ```
 
-Open **CloudFormation > Create stack**. Choose **Upload a template file** and pick `cdk-bootstrap.yaml`.
+```powershell
+Remove-Item -Recurse -Force .git
+```
+
+```powershell
+git init -b main
+```
+
+```powershell
+git add .
+```
+
+```powershell
+git commit -m "Initial commit"
+```
+
+```powershell
+gh repo create aws-agentic-rag-manual --private --source . --push
+```
+
+The first push runs the tests only. Deployment is skipped until step 6.
+
+## 3. CDK bootstrap (once per account and region)
+
+Create the template. Use `cmd /c`, because `>` in Windows PowerShell writes a file CloudFormation cannot read.
+
+```powershell
+cmd /c "npx -y aws-cdk bootstrap --show-template > cdk-bootstrap.yaml"
+```
+
+In the console open **CloudFormation > Create stack**, choose **Upload a template file**, pick `cdk-bootstrap.yaml`.
 
 ![Upload the bootstrap template](images/01-bootstrap-upload.jpg)
 
-Name the stack exactly `CDKToolkit` and keep every parameter at its default.
+Stack name must be exactly `CDKToolkit`. Leave the parameters as they are.
 
 ![Stack name](images/02-bootstrap-stack-name.jpg)
 
-On **Configure stack options**, tick the IAM acknowledgement, then **Next** and **Submit**.
+On the options page tick the IAM acknowledgement, then **Next** and **Submit**.
 
-![IAM acknowledgement](images/03-bootstrap-acknowledge.jpg)
+![Acknowledge IAM](images/03-bootstrap-acknowledge.jpg)
 
-Wait for `CREATE_COMPLETE` (about two minutes; use the refresh button).
+Wait for `CREATE_COMPLETE` (about 2 minutes). Use the refresh button.
 
 ![Bootstrap complete](images/04-bootstrap-complete.jpg)
 
-> The default bootstrap deploys with administrator rights. Anyone who can push to `main`
-> can therefore change anything in this AWS account.
+## 4. Role that lets GitHub deploy
 
-## 4. Create the role GitHub Actions uses
+Get your repository's identifier. Copy the output exactly: it contains numbers you cannot guess.
 
-GitHub signs in to AWS with short-lived credentials (OIDC), so no access keys are stored.
-
-Get your repository's subject prefix:
-
-```bash
-gh api repos/<owner>/<repo>/actions/oidc/customization/sub
+```powershell
+gh api repos/<your-user>/aws-agentic-rag-manual/actions/oidc/customization/sub -q .sub_claim_prefix
 ```
 
-Copy `sub_claim_prefix`, for example `repo:name@123/repo@456`. If the response has no
-`sub_claim_prefix`, use `repo:<owner>/<repo>`.
-
-Create another stack and upload [`infra/github-oidc.yaml`](../infra/github-oidc.yaml).
+Create another stack and upload `infra/github-oidc.yaml`.
 
 ![Upload the role template](images/05-oidc-upload.jpg)
 
-Name it `agentic-rag-github-oidc` and paste the prefix into **SubjectPrefix**. Leave
-**ExistingProviderArn** empty unless **IAM > Identity providers** already lists
-`token.actions.githubusercontent.com`; in that case paste its ARN.
+Stack name `agentic-rag-github-oidc`, **SubjectPrefix** = the output above. Leave **ExistingProviderArn** empty, unless
+the account already has the GitHub identity provider (IAM > Identity providers).
 
-![Role parameters](images/06-oidc-parameters.jpg)
+![Parameters](images/06-oidc-parameters.jpg)
 
-Tick the acknowledgement, submit, then copy **RoleArn** from the **Outputs** tab.
+Tick the acknowledgement and submit. When complete, open **Outputs** and copy **RoleArn**.
 
 ![Role ARN](images/07-oidc-outputs.jpg)
 
-The role name is fixed, so an account holds one of these stacks. To connect a different
-repository, update this stack with the new prefix instead of creating a second one.
+The role accepts only the `main` branch of your repository. Through the CDK roles it has administrator rights, so
+anyone who can push to `main` effectively controls the account.
 
-## 5. Deploy
+## 5. Create the database
 
-Tell GitHub which role to use:
+This is done by hand because CloudFormation failed twice with `ServiceInternalError` while the console worked.
 
-```bash
-gh variable set AWS_DEPLOY_ROLE_ARN --body <RoleArn>
+Open **Aurora and RDS > Databases > Create database > Express configuration**. Expand **Configuration details**,
+change **DB cluster identifier** to `agentic-rag-db` and keep everything else.
+
+![Express settings](images/08-database-express.jpg)
+
+Choose **Create database**. It is ready in under a minute.
+
+![Database created](images/09-database-created.jpg)
+
+Note two values. **Configuration** tab > **Resource ID** (starts with `cluster-`):
+
+![Resource ID](images/10-database-resource-id.jpg)
+
+**Connectivity & security** tab > **Endpoints** > the **writer** endpoint (without `-ro-`):
+
+![Endpoint](images/11-database-endpoint.jpg)
+
+You do not create tables or enable pgvector: the ingest Lambda does that on the first file.
+
+## 6. GitHub variables
+
+Run these in your repository folder.
+
+```powershell
+gh variable set AWS_DEPLOY_ROLE_ARN --body "<RoleArn from step 4>"
 ```
 
-The variables are listed under **Settings > Secrets and variables > Actions > Variables**, where you
-can also add or edit them instead of using `gh`. The screenshot also shows `ENABLE_AGENTCORE`, which
-option A adds.
+```powershell
+gh variable set DB_ENDPOINT --body "<writer endpoint from step 5>"
+```
 
-![Repository variables](images/16-github-variables.jpg)
+```powershell
+gh variable set DB_RESOURCE_ID --body "<Resource ID from step 5>"
+```
 
-Then pick one option.
+```powershell
+gh variable list
+```
 
-**Option A: Lambda only**, while AgentCore is not enabled. This is what is deployed now.
+## 7. Deploy
 
-```bash
-gh variable set ENABLE_AGENTCORE --body false
+```powershell
 gh workflow run ci
+```
+
+```powershell
 gh run watch
 ```
 
-**Option B: everything**, when your quotas are above 0.
+Or on GitHub: **Actions > ci > Run workflow**.
 
-```bash
-gh workflow run ci
-gh run watch
+![Run workflow button](images/14-github-run-workflow.jpg)
+
+About 5 minutes. `test` and `deploy` must both be green. The deploy builds the image, creates the resources, uploads
+the sample handbook and checks that both APIs answer `401` without a token. Find your API address with:
+
+```powershell
+gh run view --log | Select-String "ApiUrl"
 ```
 
-Instead of `gh workflow run ci`, you can open **Actions > ci > Run workflow** and keep the `main` branch.
+Three of the functions are yours (chat, upload, ingest); the fourth is a CDK helper for S3 notifications.
 
-![Run workflow button](images/17-github-run-workflow.jpg)
+![Lambda functions](images/16-lambda-functions.jpg)
 
-A successful run shows green ticks on both `test` and `deploy`.
+API routes:
 
-![Successful workflow run](images/18-github-run-success.jpg)
+![API routes](images/17-api-routes.jpg)
 
-After this, every push to `main` deploys automatically.
+The sample file in S3:
 
-When the run succeeds, **CloudFormation > AgenticRagStack > Outputs** shows the API address.
+![S3 documents](images/18-s3-documents.jpg)
 
-![Stack outputs](images/08-stack-outputs.jpg)
+Check it was indexed: **CloudWatch > Log groups > AgenticRagStack-IngestFunctionLogs... > Search log group**. Look for
+`indexed s3://.../company_handbook.md (1 chunks)`.
 
-**Lambda > Functions** lists three functions. `InvokeAgentFn` serves the API; the other two are CDK helpers.
+![Ingest log](images/15-ingest-log.jpg)
 
-![Lambda functions](images/09-lambda-functions.jpg)
+## 8. Secrets
 
-Its overview shows API Gateway as the trigger.
+Three secrets, with exactly these names. Never put their values in code, GitHub or a chat.
 
-![Lambda function with API Gateway trigger](images/10-lambda-api-trigger.jpg)
-
-## 6. Check it works
-
-```bash
-curl -X POST <ApiUrl> -H 'content-type: application/json' \
-  -d '{"message":"How many remote days are allowed?","user_id":"alice"}'
-```
-
-| Deployment | Expected response |
+| Name | Value |
 |---|---|
-| Option A (verified on 2026-12-22) | `503 {"error": "Agent is not deployed yet"}` |
-| Option B (not yet verified) | `200` with `answer`, `sources`, `session_id` |
+| `agentic-rag/anthropic-api-key` | API key from the Claude Console (**API keys > Create key**) |
+| `agentic-rag/api-token` | a random string; your clients send it |
+| `agentic-rag/admin-token` | a different random string; you send it to upload |
 
-The endpoint has no authentication. Once the agent is deployed, anyone with the URL can use it at
-your cost, so keep it private or add an authorizer.
+Make a random string (run twice):
 
-## 7. Ask AWS to enable the account
+```powershell
+$b = New-Object byte[] 32; [Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($b); [Convert]::ToBase64String($b)
+```
 
-Needed only if the quotas in step 1 are 0. Open **Support Center**, describe the problem, then choose
-**Create a case** with these values:
+For each secret: **Secrets Manager > Store a new secret > Other type of secret > Plaintext**. Delete everything in the
+box, including `{"":""}`, and paste only the value. Red messages about DocumentDB at the top can be ignored.
 
-| Field | Value |
+![Plaintext secret](images/12-secret-type-plaintext.jpg)
+
+**Next**, enter the name, then **Next**, **Next**, **Store**.
+
+![Secret name](images/13-secret-name.jpg)
+
+In the Claude Console also allow **web search** for the organization. If you do not want web search, set
+`"WEB_SEARCH": "false"` in `infra/stacks/rag_stack.py`, otherwise questions fail.
+
+## 9. Use it
+
+In PowerShell:
+
+```powershell
+$api = "https://<your-id>.execute-api.ap-south-1.amazonaws.com"
+```
+
+```powershell
+$token = Read-Host "api-token"
+```
+
+```powershell
+$admin = Read-Host "admin-token"
+```
+
+Ask a question:
+
+```powershell
+Invoke-RestMethod -Method Post -Uri "$api/chat" -Headers @{"x-api-token"=$token} -ContentType "application/json" -Body '{"message":"How many remote days are allowed?"}'
+```
+
+The answer should say 3 days and name `company_handbook.md` as the source.
+
+Upload a file (`.md`, `.txt` or `.pdf`, up to 4 MB):
+
+```powershell
+curl.exe -X POST "$api/documents?filename=handbook.pdf&category=hr" -H "x-admin-token: $admin" -H "content-type: application/octet-stream" --data-binary "@handbook.pdf"
+```
+
+See what is indexed:
+
+```powershell
+(Invoke-RestMethod -Uri "$api/documents" -Headers @{"x-admin-token"=$admin}).documents
+```
+
+Files up to 10 MB can be added in the S3 console under `documents/<category>/`. Deleting a file there removes it from
+search.
+
+## 10. If something fails
+
+| What you see | Meaning and fix |
 |---|---|
-| Case type | Account and billing |
-| Service | Account Activation |
-| Category | Account Verification |
-| Severity | General question |
-| Contact | Web |
+| Deploy step says `Set the DB_ENDPOINT repository variable` | do step 6 |
+| `Not authorized to perform sts:AssumeRoleWithWebIdentity` | wrong SubjectPrefix, or not on `main`; update the stack from step 4 |
+| `401` | wrong or missing token header |
+| `503 Database is waking up` | the database paused after 5 idle minutes; retry after 15 to 30 seconds |
+| `504` or `Service Unavailable` | first request after a deploy or long pause is slow; retry |
+| `500` from `/chat` | usually a secret is missing or misnamed; check the chat log group |
+| `502 Claude API call failed` | bad API key, no credit, or web search not allowed |
+| a file shows `failed` | read its `error`; scanned PDFs have no selectable text |
 
-![Support case form](images/11-support-case-form.jpg)
+Logs: **CloudWatch > Log groups > AgenticRagStack-...**
 
-Description used for this account (replace the account ID and request IDs with yours):
+To rebuild the index, open the ingest function, **Test** tab, and send `{"reindex": true}`.
 
-> My new account 909096719717 has applied quotas of 0 in ap-south-1 for Amazon Bedrock AgentCore
-> (for example Active Session Workloads, default 2,500) and Amazon Bedrock Claude Sonnet 4.5
-> (requests and tokens per minute). CreateMemory returns AccessDenied (request ID
-> 7ce7aefa-af5d-4ccd-81e0-33aa5e1e7bef) and CreateAgentRuntime returns "maxAgents limit exceeded"
-> (request ID 6e95dfc4-96b6-4a19-b379-e45f2b73dfe1). CloudShell shows AccountNotVerified. Please
-> complete account verification and enable these services with their default quotas.
+## 11. Remove everything
 
-The case then appears under **Support Cases**.
+In this order:
 
-![Support case history](images/12-support-case-history.jpg)
+1. CloudFormation: delete `AgenticRagStack`.
+2. RDS: delete the writer instance, then the cluster `agentic-rag-db` (no final snapshot).
+3. S3: **Empty**, then **Delete** `agentic-rag-docs-<account>-ap-south-1`. The stack keeps it on purpose.
+4. Secrets Manager: delete the three `agentic-rag/` secrets.
+5. CloudFormation: delete `agentic-rag-github-oidc`, then `CDKToolkit`.
+6. Delete the leftover `cdk-hnb659fds-*` bucket and ECR repository, the `cf-templates-*` bucket and leftover log groups.
+7. `gh variable delete AWS_DEPLOY_ROLE_ARN` (and `DB_ENDPOINT`, `DB_RESOURCE_ID`).
 
-## 8. Add AgentCore
+## Costs
 
-When AWS confirms and the quotas in step 1 are above 0:
-
-```bash
-gh variable delete ENABLE_AGENTCORE
-gh workflow run ci
-gh run watch
-```
-
-The run then adds the agent and memory, loads `sample_docs/` into the Knowledge Base and calls the
-API. This step has not been run yet.
-
-## Troubleshooting
-
-### `Access Denied during CreateMemory ... Contact customer support`
-
-Seen on a new account whose verification had not finished. CloudShell showed this at the same time:
-
-![Account verification in progress](images/00-account-not-verified.jpg)
-
-The likely cause is the pending verification. Wait until CloudShell opens (AWS says up to two days),
-then re-run the deployment:
-
-```bash
-gh workflow run ci
-```
-
-If it still fails after that, open an AWS Support case and quote the error and its Request ID.
-CDK removes the rolled-back `AgenticRagStack` itself on the next deploy.
-
-### `maxAgents limit exceeded for account`
-
-AgentCore Runtime is not enabled for the account. On 2026-12-22 the applied quotas were 0 for
-AgentCore sessions (default 2,500) and for Claude Sonnet 4.5 requests and tokens per minute
-(defaults 10,000 and 5,000,000). Only AWS can lift this; changing the code does not help.
-
-### Deploying without memory
-
-If only `CreateMemory` is refused, `gh variable set ENABLE_MEMORY --body false` deploys without
-conversation or long-term memory. Run `gh variable delete ENABLE_MEMORY` to turn it back on.
-
-## Remove everything
-
-Delete the `AgenticRagStack` stack first, then `agentic-rag-github-oidc` if you no longer need
-GitHub deployments. Keep `CDKToolkit` if other CDK apps use it; its S3 bucket and ECR repository
-keep the uploaded build files and are not removed automatically.
+The database charges only while running ($0.18 per capacity unit per hour) plus storage; Claude is billed by
+Anthropic per use; each secret costs a little per month; container images are stored in ECR.
