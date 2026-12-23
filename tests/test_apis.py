@@ -12,8 +12,6 @@ import upload
 
 @pytest.fixture(autouse=True)
 def fake_secrets(monkeypatch):
-    monkeypatch.setenv("API_TOKEN_SECRET", "api")
-    monkeypatch.setenv("ADMIN_TOKEN_SECRET", "admin")
     monkeypatch.setenv("DOCS_BUCKET", "bucket")
     monkeypatch.setattr(aws_secrets, "get", lambda env: "good")
 

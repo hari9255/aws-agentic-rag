@@ -48,7 +48,7 @@ def list_documents():
 
 def handler(event, context):
     try:
-        if not aws_secrets.token_matches(header(event, "x-admin-token"), "ADMIN_TOKEN_SECRET"):
+        if not aws_secrets.token_matches(header(event, "x-admin-token"), "admin"):
             return response(401, {"error": "Missing or wrong x-admin-token"})
         if event["requestContext"]["http"]["method"] == "POST":
             return upload(event)

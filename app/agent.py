@@ -39,7 +39,7 @@ class AgentRefused(Exception):
 
 
 def make_client():
-    return anthropic.Anthropic(api_key=aws_secrets.get("ANTHROPIC_SECRET"), max_retries=0)
+    return anthropic.Anthropic(api_key=aws_secrets.get("anthropic"), max_retries=0)
 
 
 def run(question, client=None, search_fn=None):

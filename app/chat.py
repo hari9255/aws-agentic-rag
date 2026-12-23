@@ -17,7 +17,7 @@ MAX_MESSAGE = 4000
 
 def handler(event, context):
     try:
-        if not aws_secrets.token_matches(header(event, "x-api-token"), "API_TOKEN_SECRET"):
+        if not aws_secrets.token_matches(header(event, "x-api-token"), "api"):
             return response(401, {"error": "Missing or wrong x-api-token"})
 
         try:

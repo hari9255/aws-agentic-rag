@@ -15,11 +15,8 @@ from aws_cdk import (
 from constructs import Construct
 
 APP_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "app"))
-SECRETS = {
-    "ANTHROPIC_SECRET": "agentic-rag/anthropic-api-key",
-    "API_TOKEN_SECRET": "agentic-rag/api-token",
-    "ADMIN_TOKEN_SECRET": "agentic-rag/admin-token",
-}
+# One secret, created by hand, with three key/value pairs (see app/aws_secrets.py).
+SECRET_NAME = "aws_rag_tokens"
 
 
 class RagStack(Stack):
@@ -50,7 +47,7 @@ class RagStack(Stack):
                            f"{db_resource_id}/{user}"])
 
         # ---------- Lambdas: one Docker image, three handlers ----------
-        def function(name, handler, secrets, db_user, timeout, environment):
+        def function(name, handler, needs_secret, db_user, timeout, environment):
             fn = _lambda.DockerImageFunction(
                 self, name,
                 code=_lambda.DockerImageCode.from_image_asset(
@@ -64,23 +61,23 @@ class RagStack(Stack):
                 environment={
                     "DB_HOST": db_endpoint,
                     "DB_USER": db_user,
-                    **{key: SECRETS[key] for key in secrets},
+                    **({"SECRET_NAME": SECRET_NAME} if needs_secret else {}),
                     **environment,
                 },
             )
-            for key in secrets:
+            if needs_secret:
                 secretsmanager.Secret.from_secret_name_v2(
-                    self, f"{name}{key}", SECRETS[key]).grant_read(fn)
+                    self, f"{name}Secret", SECRET_NAME).grant_read(fn)
             fn.add_to_role_policy(db_access(db_user))
             return fn
 
         chat = function("ChatFunction", "chat.handler",
-                        ["ANTHROPIC_SECRET", "API_TOKEN_SECRET"], "rag_reader", 29,
+                        True, "rag_reader", 29,
                         {"MODEL_ID": model_id, "WEB_SEARCH": "true"})
         upload = function("UploadFunction", "upload.handler",
-                          ["ADMIN_TOKEN_SECRET"], "rag_reader", 29,
+                          True, "rag_reader", 29,
                           {"DOCS_BUCKET": bucket.bucket_name})
-        ingest = function("IngestFunction", "ingest.handler", [], "postgres", 600,
+        ingest = function("IngestFunction", "ingest.handler", False, "postgres", 600,
                           {"DOCS_BUCKET": bucket.bucket_name})
 
         bucket.grant_put(upload, "documents/*")
