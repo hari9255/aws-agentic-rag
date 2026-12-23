@@ -8,7 +8,6 @@ from aws_cdk import (
     aws_iam as iam,
     aws_lambda as _lambda,
     aws_logs as logs,
-    aws_rds as rds,
     aws_s3 as s3,
     aws_s3_notifications as s3n,
     aws_secretsmanager as secretsmanager,
@@ -38,22 +37,17 @@ class RagStack(Stack):
             removal_policy=RemovalPolicy.RETAIN_ON_UPDATE_OR_DELETE,
         )
 
-        # ---------- Aurora PostgreSQL + pgvector (express configuration) ----------
-        cluster = rds.CfnDBCluster(
-            self, "Database",
-            db_cluster_identifier="agentic-rag-db",
-            engine="aurora-postgresql",
-        )
-        # Newer than this CDK version: no VPC, IAM sign-in only, writer instance created for us,
-        # scales from 0 to 4 capacity units. Set nothing else here.
-        cluster.add_property_override("WithExpressConfiguration", True)
-        cluster.apply_removal_policy(RemovalPolicy.DESTROY)
+        # ---------- Aurora PostgreSQL + pgvector ----------
+        # The database is created by hand in the RDS console ("express configuration"):
+        # CloudFormation fails with an internal error for it on this account. See docs/SETUP.md.
+        db_endpoint = self.node.try_get_context("db_endpoint") or "db-endpoint-not-set"
+        db_resource_id = self.node.try_get_context("db_resource_id") or "cluster-not-set"
 
         def db_access(user):
             return iam.PolicyStatement(
                 actions=["rds-db:connect"],
                 resources=[f"arn:aws:rds-db:{self.region}:{self.account}:dbuser:"
-                           f"{cluster.attr_db_cluster_resource_id}/{user}"])
+                           f"{db_resource_id}/{user}"])
 
         # ---------- Lambdas: one Docker image, three handlers ----------
         def function(name, handler, secrets, db_user, timeout, environment):
@@ -68,7 +62,7 @@ class RagStack(Stack):
                     self, f"{name}Logs", retention=logs.RetentionDays.TWO_WEEKS,
                     removal_policy=RemovalPolicy.DESTROY),
                 environment={
-                    "DB_HOST": cluster.attr_endpoint_address,
+                    "DB_HOST": db_endpoint,
                     "DB_USER": db_user,
                     **{key: SECRETS[key] for key in secrets},
                     **environment,
@@ -108,4 +102,3 @@ class RagStack(Stack):
 
         CfnOutput(self, "ApiUrl", value=api.api_endpoint)
         CfnOutput(self, "DocsBucketName", value=bucket.bucket_name)
-        CfnOutput(self, "DatabaseEndpoint", value=cluster.attr_endpoint_address)

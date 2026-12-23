@@ -59,7 +59,14 @@ jobs:
       - run: npm install -g aws-cdk
       - name: cdk deploy
         working-directory: infra
-        run: cdk deploy --require-approval never --outputs-file outputs.json
+        env:
+          DB_ENDPOINT: ${{ vars.DB_ENDPOINT }}
+          DB_RESOURCE_ID: ${{ vars.DB_RESOURCE_ID }}
+        run: |
+          test -n "$DB_ENDPOINT" || { echo "Set the DB_ENDPOINT repository variable"; exit 1; }
+          test -n "$DB_RESOURCE_ID" || { echo "Set the DB_RESOURCE_ID repository variable"; exit 1; }
+          cdk deploy --require-approval never --outputs-file outputs.json \
+            -c db_endpoint="$DB_ENDPOINT" -c db_resource_id="$DB_RESOURCE_ID"
       - name: Upload the sample document
         run: |
           BUCKET=$(jq -r .AgenticRagStack.DocsBucketName infra/outputs.json)
