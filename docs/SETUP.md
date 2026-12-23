@@ -11,6 +11,8 @@ QUERY   client -> POST /chat      -> chat Lambda -> pgvector + Claude -> answer 
 The screenshots come from the first build on 2026-12-23. They show that account's ID and name; blur them before
 making the repository public. Your IDs, addresses and role names will differ.
 
+**Verified on 2026-12-23:** upload, listing and a question with a cited answer all worked on the live API.
+
 **Order:** 1 tools, 2 code, 3 CDK bootstrap, 4 deploy role, 5 database, 6 GitHub variables, 7 deploy, 8 secrets,
 9 use it, 10 check, 11 remove.
 
