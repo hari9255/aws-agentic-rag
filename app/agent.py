@@ -27,7 +27,7 @@ SEARCH_TOOL = {
         "required": ["query"],
     },
 }
-WEB_SEARCH_TOOL = {"type": "web_search_20260318", "name": "web_search", "max_uses": 2}
+WEB_SEARCH_TOOL = {"type": "web_search_20250305", "name": "web_search", "max_uses": 2}
 
 
 class AgentTimeout(Exception):
@@ -65,9 +65,6 @@ def run(question, client=None, search_fn=None):
             system=SYSTEM,
             tools=tools,
             messages=messages,
-            output_config={"effort": "low"},
-            betas=["server-side-fallback-2026-07-01"],
-            fallbacks="default",
             timeout=remaining,
             **extra,
         )
